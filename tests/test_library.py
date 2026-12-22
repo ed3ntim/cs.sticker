@@ -219,6 +219,17 @@ class TestVmat(unittest.TestCase):
         self.assertEqual(V.group_params(V.parse_vmat_text(text, "a.vmat")), {"Wear Bias": 0.001})
         self.assertEqual(V.group_params(V.parse_vmat_text(LEGACY_VMAT, "a.vmat")), {})
 
+    def test_color_fit_only_for_plain_holo(self):
+        def fit(holo, auto, metal):
+            text = cs2_vmat(f'\t"g_bHolographicSticker0"\t"{holo}"\n'
+                            f'\t"g_bAutomaticPBRColorFittingSticker0"\t"{auto}"\n'
+                            f'\t"g_bMetallicSticker0"\t"{metal}"\n')
+            return V.group_params(V.parse_vmat_text(text, "a_holo.vmat")).get("Color Fit")
+        self.assertEqual(fit(1, 1, 0), 1.0)
+        self.assertIsNone(fit(1, 0, 0))
+        self.assertIsNone(fit(0, 1, 0))
+        self.assertIsNone(fit(1, 1, 1))
+
     def test_legacy_gold_tint(self):
         # Gold signatures: plain texture + desaturate + boosted tint multiply.
         text = cs2_vmat('\t"g_bLegacyTintMultiplySticker0"\t"1"\n'

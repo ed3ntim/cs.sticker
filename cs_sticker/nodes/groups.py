@@ -14,7 +14,7 @@ Shading model (approximating csgo_sticker.vfx):
 * Glitter      micro-flakes perturb the normal, metallic where the CS2 glitter
                mask is dark (the game shader uses 1 - mask). Flakes come
                from the CS2 flake normal texture when wired, else voronoi
-* Holo         mask R = strength, G + N.V = spectrum u, 1 - B = v, A = multiplier
+* Holo         mask R = strength, G + N.V + V.L = spectrum u, 1 - B = v, not metallic
                (csgo_weapon's lookup, see _build_holo_coords)
 * Foil         metallic where mask, embossed via normal map
 * Gold         foil with gold tint multiplied into the (optionally
@@ -41,7 +41,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are replaced (old ones
 # are renamed, so existing materials keep working until re-spawned).
-GROUP_VERSION = 8
+GROUP_VERSION = 10
 VERSION_KEY = "cs_sticker_version"
 
 PREFIX = "CS2 "
@@ -144,17 +144,21 @@ def _build_wear(tree):
 def _build_holo_coords(tree):
     """Holo mask + view angle -> spectrum lookup vector.
 
-    csgo_weapon samples the spectrum at (G + N.V + V.C, B): N the surface
-    normal, V the direction to the camera, C a per-view vector (most likely
-    the camera direction, then V.C is about -1 and shifts the repeating
-    spectrum by one period, so it is left out). Texture space has v from
-    the top, so Blender's v is 1 - B."""
+    csgo_weapon samples the spectrum at (G + N.V + V.L, B): N the surface
+    normal, V the direction to the camera, L the direction to the map's sun
+    (the shader lights with the same vector). Shaders cannot read Blender's
+    lamps, so L is an input. In the game's inspect view only the item turns
+    and V.L stays constant: light from above plus the offset 0.3 (measured
+    on inspect screenshots) matches it from every side. Texture space has v from the top, so Blender's
+    v is 1 - B."""
     b = GroupBuilder(tree)
     mask = b.input("Holo Mask", "COLOR", default=(1.0, 0.0, 0.0, 1.0))
     tilt_strength = b.input("Tilt Strength", default=1.0, lo=-10.0, hi=10.0,
                             description="How fast the spectrum shifts with viewing angle (CS2: 1)")
     scale = b.input("Spectrum Scale", default=1.0, lo=-100.0, hi=100.0)
-    offset = b.input("Spectrum Offset", default=0.0)
+    offset = b.input("Spectrum Offset", default=0.3)
+    light = b.input("Light Direction", "VECTOR", default=(0.0, 0.0, 1.0),
+                    description="World direction to the main light, shifts the spectrum like the sun in CS2")
     out = b.output("Vector", "VECTOR")
 
     b.column(-900)
@@ -164,8 +168,9 @@ def _build_holo_coords(tree):
     b.column(-650)
     facing = b.vmath("DOT_PRODUCT", (geo, "Normal"), (geo, "Incoming"), y=250)
     v = b.math("SUBTRACT", 1.0, bl, y=-300)
+    to_light = b.vmath("DOT_PRODUCT", b.vmath("NORMALIZE", light, x=-650, y=0), (geo, "Incoming"), x=-450, y=0)
     b.column(-250)
-    tilt = b.math("MULTIPLY", facing, tilt_strength, x=50)
+    tilt = b.math("MULTIPLY", b.math("ADD", facing, to_light, x=-100), tilt_strength, x=50)
     u = b.math("ADD", g, tilt, x=200)
     u = b.math("MULTIPLY_ADD", u, scale, x=350)
     b.links.new(offset, u.node.inputs[2])
@@ -190,6 +195,54 @@ def _build_holo_spectrum(tree):
         e.color = (*c, 1)
     b.links.new(u, ramp.inputs["Fac"])
     b.links.new(ramp.outputs["Color"], out)
+
+
+def _build_albedo_fit(tree):
+    """csgo_weapon's color fitting: keeps the hue, lifts dark colors to a
+    minimum albedo. Without it dark holo prints turn into muddy brown.
+    The shader stores the levels (x, y, z) as (x, -log2(1 - y), 2 - z)."""
+    b = GroupBuilder(tree)
+    color = b.input("Color", "COLOR", default=(0.5, 0.5, 0.5, 1.0))
+    low = b.input("Black Level", default=0.045, lo=0.001, hi=1.0)
+    exp = b.input("Exponent", default=0.737, lo=0.01, hi=10.0)
+    high = b.input("White Level", default=0.85, lo=0.0, hi=1.0)
+    out = b.output("Color", "COLOR")
+    luma = (0.2125, 0.7154, 0.0721)
+
+    hue = b.vmath("NORMALIZE", b.vmath("MAXIMUM", color, (0.0003, 0.0003, 0.0003), x=-900, y=200), x=-750, y=200)
+    hue = b.vmath("SCALE", hue, x=-600, y=200, scale=1.06)
+    # Darkest allowed version: luminance about the black level.
+    floor = b.math("DIVIDE", b.math("MULTIPLY", low, 1.732 / 1.06, x=-600, y=0),
+                   b.vmath("DOT_PRODUCT", hue, luma, x=-450, y=50), x=-300, y=0)
+    red, green, blue = b.separate(color, x=-900, y=-150)
+    peak = b.math("MAXIMUM", red, b.math("MAXIMUM", green, blue, x=-750, y=-200), x=-600, y=-150)
+    level = b.mix("FLOAT", b.math("POWER", peak, exp, x=-450, y=-150, clamp=True), low, high, x=-300, y=-150)
+    fitted = b.vmath("SCALE", hue, x=0, y=200, scale=b.math("MAXIMUM", floor, level, x=-150, y=0))
+    # Black has no hue: fade to neutral gray at the black level.
+    fade = b.node("ShaderNodeMapRange", x=-450, y=-400, interpolation_type="SMOOTHSTEP")
+    b.set_or_link(fade, "Value", b.vmath("DOT_PRODUCT", color, luma, x=-600, y=-400))
+    b.set_or_link(fade, "From Min", 0.0003)
+    b.set_or_link(fade, "From Max", low)
+    fade = b.math("SQRT", (fade, "Result"), x=-250, y=-400)
+    b.links.new(b.mix("VECTOR", fade, b.combine(low, low, low, x=0, y=-100), fitted, x=200), out)
+
+
+def _fitted(b, color, low, exponent, x, y):
+    return b.subgroup(ensure_group("ALBEDO_FIT"), {"Color": color, "Black Level": low, "Exponent": exponent},
+                      x=x, y=y).outputs["Color"]
+
+
+def _holo_color(b, base, spectrum, strength, fit):
+    """Spectrum over the print, both with the game's color fitting: always
+    on the spectrum (g_vHoloAlbedoLevels), on the print where the sticker
+    asks for it (g_bAutomaticPBRColorFitting, g_vAlbedoLevels)."""
+    base = b.mix("RGBA", fit, base, _fitted(b, base, 0.045, 0.737, x=-700, y=500), x=-500, y=450)
+    return b.mix("RGBA", strength, base, _fitted(b, spectrum, 0.05, 0.6215, x=-500, y=300), x=-300, y=300)
+
+
+def _fit_input(b):
+    return b.input("Color Fit", default=0.0, lo=0.0, hi=1.0, factor=True,
+                   description="CS2 g_bAutomaticPBRColorFitting: lift dark print colors")
 
 
 def _build_lenticular_coords(tree):
@@ -381,16 +434,18 @@ def _build_holo(tree):
     mask_a = b.input("Holo Mask Alpha", default=1.0, lo=0.0, hi=1.0, factor=True)
     spectrum = b.input("Spectrum Color", "COLOR", default=(1.0, 1.0, 1.0, 1.0))
     hstr = b.input("Holo Strength", default=1.0, lo=0.0, hi=2.0, factor=True)
-    hmetal = b.input("Holo Metallic", default=0.7, lo=0.0, hi=1.0, factor=True)
+    hmetal = b.input("Holo Metallic", default=0.0, lo=0.0, hi=1.0, factor=True,
+                     description="CS2: 0, the holo shows the spectrum as plain color")
     rough = b.input("Roughness", default=0.4, lo=0.0, hi=1.0, factor=True)
     hrough = b.input("Holo Roughness", default=0.15, lo=0.0, hi=1.0, factor=True)
     emit = b.input("Holo Emission", default=0.0, lo=0.0, hi=10.0,
                    description="Extra glow of the spectrum (stylized look)")
+    fit = _fit_input(b)
     wear = _wear_inputs(b)
 
     r, _, _ = b.separate_color(mask, x=-900, y=200)
     strength = b.math("MULTIPLY", b.math("MULTIPLY", r, mask_a, x=-700, y=200), hstr, x=-550, y=200, clamp=True)
-    color = b.mix("RGBA", strength, base, spectrum, x=-300, y=300)
+    color = _holo_color(b, base, spectrum, strength, fit)
     bsdf = principled(b)
     a, intact = _wear_alpha(b, alpha, wear)
     set_bsdf(b, bsdf, Base_Color=color, Alpha=a, Normal=_normal_map(b, ncol, nstr),
@@ -458,11 +513,12 @@ def _build_lenticular(tree):
                    description="Clear coat of the lens sheet")
     density = b.input("Ridge Density", default=150.0, lo=0.0, hi=5000.0)
     depth = b.input("Ridge Depth", default=0.1, lo=0.0, hi=1.0)
+    fit = _fit_input(b)
     wear = _wear_inputs(b)
 
     r, _, _ = b.separate_color(mask, x=-900, y=200)
     strength = b.math("MULTIPLY", b.math("MULTIPLY", r, mask_a, x=-700, y=200), hstr, x=-550, y=200, clamp=True)
-    color = b.mix("RGBA", strength, base, spectrum, x=-300, y=300)
+    color = _holo_color(b, base, spectrum, strength, fit)
 
     coord = b.node("ShaderNodeTexCoord", x=-900, y=-600)
     wave = b.node("ShaderNodeTexWave", x=-700, y=-600, wave_type="BANDS", bands_direction="X")
@@ -524,6 +580,7 @@ _BUILDERS = {
     "WEAR": (f"{PREFIX}Wear & Clip", _build_wear),
     "HOLO_COORDS": (f"{PREFIX}Holo Coords", _build_holo_coords),
     "HOLO_SPECTRUM": (f"{PREFIX}Holo Spectrum", _build_holo_spectrum),
+    "ALBEDO_FIT": (f"{PREFIX}Albedo Fit", _build_albedo_fit),
     "LENTICULAR_COORDS": (f"{PREFIX}Lenticular Coords", _build_lenticular_coords),
     # finish groups
     "PAPER": (group_name("PAPER"), _build_paper),

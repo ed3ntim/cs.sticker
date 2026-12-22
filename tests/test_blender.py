@@ -76,7 +76,7 @@ class TestNodeGroups(unittest.TestCase):
 
     def test_all_groups_build(self):
         trees = groups.ensure_all()
-        self.assertEqual(len(trees), 11)
+        self.assertEqual(len(trees), 12)
         for key in groups.FINISH_GROUP_KEYS:
             tree = groups.ensure_group(key)
             names = [s.name for s in tree.interface.items_tree if s.item_type == "SOCKET"]
@@ -102,7 +102,7 @@ class TestNodeGroups(unittest.TestCase):
         self.assertEqual(material.FLAKE_TILING, 1.75)
 
     def test_holo_coords_like_the_shader(self):
-        # csgo_weapon: spectrum at (G + N.V + V.camera, B) in texture space
+        # csgo_weapon: spectrum at (G + N.V + V.L, B) in texture space
         # (v from the top), so Blender's v is 1 - B; no tangent term.
         tree = groups.ensure_group("HOLO_COORDS")
         names = {s.name for s in tree.interface.items_tree if s.item_type == "SOCKET"}
@@ -114,9 +114,88 @@ class TestNodeGroups(unittest.TestCase):
         self.assertEqual((blue[0].bl_idname, blue[0].operation), ("ShaderNodeMath", "SUBTRACT"))
         self.assertEqual(blue[0].inputs[0].default_value, 1.0)
         dots = [n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "DOT_PRODUCT"]
-        self.assertEqual(len(dots), 1)
-        geo_out = {l.from_socket.name for l in tree.links if l.to_node == dots[0]}
-        self.assertEqual(geo_out, {"Normal", "Incoming"})
+        inputs = [{l.from_socket.name for l in tree.links if l.to_node == d} for d in dots]
+        self.assertEqual(len(dots), 2)
+        self.assertIn({"Normal", "Incoming"}, inputs)
+        self.assertIn({"Vector", "Incoming"}, inputs)  # normalized Light Direction
+        self.assertIn("Light Direction", names)
+        # In-game inspect: only the item turns, V.L stays. Light from above
+        # plus an offset gives the same from every side (screenshots, #19).
+        socks = {s.name: s for s in tree.interface.items_tree if s.item_type == "SOCKET"}
+        self.assertEqual(tuple(socks["Light Direction"].default_value), (0.0, 0.0, 1.0))
+        self.assertAlmostEqual(socks["Spectrum Offset"].default_value, 0.3, places=5)
+
+    def test_holo_is_not_metallic(self):
+        # csgo_weapon: metalness = metallic flag * (1 - R)
+        tree = groups.ensure_group("HOLO")
+        sock = next(s for s in tree.interface.items_tree if s.item_type == "SOCKET" and s.name == "Holo Metallic")
+        self.assertEqual(sock.default_value, 0.0)
+
+    def test_albedo_fit_like_the_shader(self):
+        # csgo_weapon lifts dark colors to a minimum albedo. Expected values:
+        # the GLSL formula with g_vHoloAlbedoLevels = (0.05, 0.6215, 0.85).
+        cases = {(0.0, 0.0, 0.0): (0.05, 0.05, 0.05), (0.5, 0.02, 0.02): None, (0.02, 0.05, 0.3): None}
+
+        def expected(c):
+            lo, exp, hi = 0.05, 0.6215, 0.85
+            w = (0.2125, 0.7154, 0.0721)
+            m = [max(3e-4, x) for x in c]
+            size = sum(x * x for x in m) ** 0.5
+            n = [x / size * 1.06 for x in m]
+            floor = lo * 1.732 / 1.06 / sum(a * b for a, b in zip(n, w))
+            level = lo + (hi - lo) * max(c) ** exp
+            t = min(1.0, max(0.0, (sum(a * b for a, b in zip(c, w)) - 3e-4) / (lo - 3e-4)))
+            t = (t * t * (3 - 2 * t)) ** 0.5
+            return [lo + (max(x * floor, x * level) - lo) * t for x in n]
+
+        tree = groups.ensure_group("ALBEDO_FIT")
+        # Own scene: the render settings must not leak into other tests.
+        scene = bpy.data.scenes.new("fit")
+        self.addCleanup(bpy.data.scenes.remove, scene)
+        mesh = bpy.data.meshes.new("fit")
+        mesh.from_pydata([(-5, -5, 0), (5, -5, 0), (5, 5, 0), (-5, 5, 0)], [], [(0, 1, 2, 3)])
+        scene.collection.objects.link(bpy.data.objects.new("fit", mesh))
+        mat = bpy.data.materials.new("fit")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        grp = nt.nodes.new("ShaderNodeGroup")
+        grp.node_tree = tree
+        grp.inputs["Black Level"].default_value = 0.05
+        grp.inputs["Exponent"].default_value = 0.6215
+        emit, out = nt.nodes.new("ShaderNodeEmission"), nt.nodes.new("ShaderNodeOutputMaterial")
+        nt.links.new(grp.outputs[0], emit.inputs["Color"])
+        nt.links.new(emit.outputs[0], out.inputs["Surface"])
+        mesh.materials.append(mat)
+        cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+        cam.location.z = 3
+        scene.collection.objects.link(cam)
+        scene.camera = cam
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = 1
+        scene.cycles.use_denoising = False
+        scene.render.resolution_x = scene.render.resolution_y = 4
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "OPEN_EXR"
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (color, want) in enumerate(cases.items()):
+                grp.inputs["Color"].default_value = (*color, 1.0)
+                scene.render.filepath = os.path.join(tmp, f"{i}.exr")
+                bpy.ops.render.render(write_still=True, scene=scene.name)
+                img = bpy.data.images.load(scene.render.filepath)
+                got = img.pixels[:3]
+                bpy.data.images.remove(img)
+                for g, e in zip(got, want or expected(color)):
+                    self.assertAlmostEqual(g, e, delta=0.004, msg=str(color))
+
+    def test_holo_uses_the_albedo_fit(self):
+        for key in ("HOLO", "LENTICULAR"):
+            tree = groups.ensure_group(key)
+            fits = [n for n in tree.nodes if n.bl_idname == "ShaderNodeGroup"
+                    and n.node_tree == groups.ensure_group("ALBEDO_FIT")]
+            self.assertEqual(sorted(round(n.inputs["Black Level"].default_value, 3) for n in fits), [0.045, 0.05])
+            sock = next(s for s in tree.interface.items_tree if s.item_type == "SOCKET" and s.name == "Color Fit")
+            self.assertEqual(sock.default_value, 0.0)
 
     def test_groups_are_reused(self):
         a = groups.ensure_group("HOLO")
