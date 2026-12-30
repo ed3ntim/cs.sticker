@@ -10,10 +10,23 @@ them through draw_prefs(); no AddonPreferences, no uninstall button.
 Older versions kept the values directly on the AddonPreferences. Those
 stay declared there (hidden) and are moved into the settings once."""
 
+import os
+
 import bpy
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 
 from . import utils
+from .kit import buttons
+
+
+KIT = buttons.Kit(
+    prefix="cs_sticker", title="cs.sticker", package="cs_sticker",
+    version=buttons.manifest_version(utils.ADDON_DIR), addon_dir=utils.ADDON_DIR,
+    repo="ed3ntim/cs.sticker", asset="cs_sticker.zip", website="https://ed3n.gallery/apps/cs-sticker/",
+    user_path=utils.user_path, settings=utils.prefs,
+    script=os.path.join(utils.ADDON_DIR, "export_cs2_stickers.py"), protected=("stickers/bundled",),
+    library_path=utils.library_target, on_library=lambda: bpy.ops.cs_sticker.refresh_library(),
+    size_hint="about 9 GB and an hour")
 
 
 def install_location(context):
@@ -82,6 +95,12 @@ class CSSTICKER_PG_settings(bpy.types.PropertyGroup):
         subtype="DIR_PATH",
         update=_on_path_change,
     )
+    cs2_path: StringProperty(
+        name="CS2 Folder",
+        description="Only needed when CS2 is not found automatically: the folder "
+                    "\"Counter-Strike Global Offensive\"",
+        subtype="DIR_PATH",
+    )
     include_incomplete: BoolProperty(
         name="List Incomplete Stickers", default=True,
         description="Also list stickers whose required textures are missing (shown with a warning icon)",
@@ -93,16 +112,14 @@ SETTINGS_KEYS = ("user_path", "include_incomplete")
 
 def draw_prefs(layout, settings):
     """Settings UI, for the AddonPreferences and for a host add-on."""
-    layout.prop(settings, "user_path")
+    layout.prop(settings, "user_path", placeholder=utils.DEFAULT_LIBRARY_DIR)
+    KIT.draw_cs2(layout)
+    KIT.draw_library(layout)
     row = layout.row(align=True)
     row.operator("cs_sticker.refresh_library", icon="FILE_REFRESH")
     row.operator("cs_sticker.open_user_folder", icon="FILEBROWSER")
+    row.operator("cs_sticker.add_folder", icon="NEWFOLDER")
     layout.prop(settings, "include_incomplete")
-    col = layout.column(align=True)
-    col.label(text="Folder layout examples:", icon="INFO")
-    col.label(text="  <folder>/<Capsule>/name.vmat + exported PNGs")
-    col.label(text="  <folder>/<Capsule>/name_color.png, name_normal.png, ...")
-    col.label(text="  <folder>/<Capsule>/<Sticker>/sticker.json")
 
 
 class CSSTICKER_AP_preferences(bpy.types.AddonPreferences):
@@ -116,8 +133,11 @@ class CSSTICKER_AP_preferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
+        KIT.draw_update(layout)
+        layout.separator()
         draw_prefs(layout, self.settings)
         layout.separator()
+        KIT.draw_links(layout)
         row = layout.row()
         row.alert = True
         row.operator("cs_sticker.uninstall", icon="TRASH")
@@ -146,6 +166,7 @@ def register(host=None):
     global _standalone
     bpy.utils.register_class(CSSTICKER_PG_settings)
     _standalone = host is None
+    KIT.register(_standalone)
     if not _standalone:
         return
     bpy.utils.register_class(CSSTICKER_OT_uninstall)
@@ -157,6 +178,7 @@ def register(host=None):
 
 def unregister():
     global _standalone
+    KIT.unregister()
     if _standalone:
         bpy.utils.unregister_class(CSSTICKER_AP_preferences)
         bpy.utils.unregister_class(CSSTICKER_OT_uninstall)

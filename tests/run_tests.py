@@ -25,6 +25,9 @@ if "cs_sticker" not in bpy.context.preferences.addons:
     print("FAILED: add-on could not be enabled")
     sys.exit(1)
 
+from cs_sticker import utils  # noqa: E402
+utils.DEFAULT_LIBRARY_DIR = ""    # never the library of the person testing
+
 suite = unittest.defaultTestLoader.discover(HERE, pattern="test_*.py")
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 sys.exit(0 if result.wasSuccessful() else 1)

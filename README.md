@@ -4,9 +4,9 @@ Blender add-on that places CS2 stickers on mesh surfaces with a material
 setup per finish: Paper, Glitter, Holo, Foil, Gold, Lenticular, Embroidered.
 Target: Blender 5.3, compatible back to 4.5.
 
-**For plugin excluding the sticker assets (CS2 export required) [⬇ Download cs_sticker.zip (latest release)](https://github.com/ed3ntim/cs.sticker/releases/latest/download/cs_sticker.zip)**
-
-**For the version including all sticker assets visit my page [⬇ Download cs_sticker - all sticker.zip](https://ed3n.gallery/apps/cs-sticker/)**
+**[⬇ Download cs_sticker.zip (latest release)](https://github.com/ed3ntim/cs.sticker/releases/latest/download/cs_sticker.zip)**
+(the add-on only; it creates the sticker library from your own game
+install, see [CS2 stickers](#cs2-stickers))
 
 ## Installation
 
@@ -16,12 +16,17 @@ Target: Blender 5.3, compatible back to 4.5.
    and pick the zip (drag & drop onto the Blender window works too).
 3. 3D Viewport sidebar (`N`), tab **cs.sticker**.
 
+*Check for Update* in the preferences looks for a newer release on GitHub
+and installs it on click. With *Allow Online Access* (*Preferences >
+System*) the add-on checks once a day and shows a popup once per new
+version. Your sticker library is kept.
+
 To remove the add-on: *Preferences > Add-ons > cs.sticker > Uninstall
 cs.sticker* (or Blender's own *⌄ > Uninstall* next to the extension).
 Stickers already placed in your files stay as they are.
 
 The add-on ships with one demo sticker per finish. To use the real CS2
-stickers, export them from your own game installation (see
+stickers, create the library from your own game installation (see
 [CS2 stickers](#cs2-stickers)).
 
 ## Usage
@@ -40,11 +45,12 @@ stickers, export them from your own game installation (see
      a live preview. Wheel = rotate (Shift = fine), Ctrl+Wheel = scale,
      F = toggle upright, LMB = place, Shift+LMB = place and continue,
      RMB/Esc = finish/cancel.
-   - **Spawn Sticker**: onto the selected mesh, at the point closest to the
+   - **Spawn on Selected**: onto the selected mesh, at the point closest to the
      3D cursor (Shift+right-click on the surface sets the cursor).
-   - **Manual (at Cursor)**: plane plus modifier stack at the cursor.
-3. **Active Sticker**: rotate, scale, retarget, Shrinkwrap/Subdivision
-   values and all material parameters (Wear, Holo Strength, ...).
+   - **Spawn at Cursor**: plane plus modifier stack at the cursor.
+3. **Active Sticker**: find it in the library (magnifier), rotate, scale, retarget, Shrinkwrap/Subdivision
+   values, all material parameters (Wear, Holo Strength, ...) and *Delete
+   Sticker*.
 
 Each sticker is a plane with **Subdivision (Simple) → Shrinkwrap (Project)
 → Clip**, attached to the surface via Parent or Child Of. Projection works
@@ -69,7 +75,7 @@ material gets a plain one.
   show through on the back of thin parts.
 - A shared material shows the sticker on every mesh that uses it, where
   that mesh lies inside the projector box.
-- *Active Sticker > Remove Sticker* (or deleting the Empty) takes the nodes
+- *Active Sticker > Delete Sticker* (or deleting the Empty) takes the nodes
   out of the materials again. A duplicated projector gets its own copy.
 - Unlike sticker meshes, the projection cannot tell an outer surface from
   one below it inside the box: on stacked parts of the same mesh (a lever
@@ -77,12 +83,25 @@ material gets a plain one.
 
 ## CS2 stickers
 
-Valve's sticker textures are copyrighted game assets and are not part of
-this repository or the release. `tools/export_cs2_stickers.py` exports them
-from **your own** CS2 installation with
-[Source2Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat)
-into a library the add-on reads: about 11,000 stickers in 70 collections,
-roughly 7 GB.
+Valve's sticker textures are copyrighted game assets and are not part of this
+repository or the release. The add-on exports them from **your own** CS2
+installation with
+[Source2Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat):
+
+1. *Preferences > Add-ons > cs.sticker > Create Library*. About 11,000 stickers in
+   70 collections, roughly 7 GB.
+2. The library goes to `cs-library/cs_sticker` in your user folder. To put it
+   elsewhere, set another empty folder first.
+3. If CS2 is not found, choose its folder under *CS2 Folder*.
+
+Downloading Source2Viewer needs *Preferences > System > Allow Online
+Access*. After a CS2 update click *Update Library*; the library only
+changes when the export succeeds. 
+
+### Command line
+
+The same export without Blender's window (it clears the subfolders of
+`--out`):
 
 ```
 python tools/export_cs2_stickers.py --out D:/cs2_stickers --download-s2v
@@ -94,8 +113,7 @@ python tools/export_cs2_stickers.py --out D:/cs2_stickers --download-s2v
 - Names, collections and finishes come from `items_game.txt` and the
   localization ("Natus Vincere (Holo)", "Copenhagen 2024").
 
-Then either set *Preferences > Add-ons > cs.sticker > User Sticker Folder*
-to the `--out` folder, or bake everything into a personal add-on zip:
+Then set the `--out` folder in *Preferences > Add-ons > cs.sticker*, or bake everything into a personal add-on zip:
 
 ```
 python tools/build_zip.py --with-stickers D:/cs2_stickers
@@ -104,8 +122,9 @@ python tools/build_zip.py --with-stickers D:/cs2_stickers
 
 ### Own stickers
 
-The user folder also reads your own stickers and raw exports (first folder
-level = collection):
+The library folder also reads your own stickers and raw exports (first
+folder level = collection). *Add Sticker Folder* in the preferences copies
+a folder of images into it:
 
 ```
 <user folder>/

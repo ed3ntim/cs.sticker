@@ -88,27 +88,26 @@ class CSSTICKER_OT_retarget(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class CSSTICKER_OT_remove_decal(bpy.types.Operator):
-    """Remove the active in-material sticker: its projector and its nodes in the target materials"""
-    bl_idname = "cs_sticker.remove_decal"
-    bl_label = "Remove Sticker"
+class CSSTICKER_OT_delete(bpy.types.Operator):
+    """Delete the selected stickers. In-material stickers also leave the target's materials"""
+    bl_idname = "cs_sticker.delete"
+    bl_label = "Delete Sticker"
     bl_options = {"REGISTER", "UNDO"}
 
     @classmethod
     def poll(cls, context):
-        return utils.is_decal(context.active_object)
+        return _active_sticker(context) is not None and context.mode == "OBJECT"
 
     def execute(self, context):
-        for obj in [o for o in context.selected_objects if utils.is_decal(o)]:
-            tree = P.decal_group(obj)
+        for obj in {context.active_object, *filter(utils.is_sticker, context.selected_objects)}:
+            tree = P.decal_group(obj) if utils.is_decal(obj) else None
             bpy.data.objects.remove(obj, do_unlink=True)
             if tree is not None:
                 D.remove(tree)
         return {"FINISHED"}
 
 
-classes = (CSSTICKER_OT_rotate, CSSTICKER_OT_make_unique, CSSTICKER_OT_retarget,
-           CSSTICKER_OT_remove_decal)
+classes = (CSSTICKER_OT_rotate, CSSTICKER_OT_make_unique, CSSTICKER_OT_retarget, CSSTICKER_OT_delete)
 
 
 # ---------------------------------------------------------------------------

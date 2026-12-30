@@ -134,7 +134,7 @@ class TestDecal(unittest.TestCase):
         for o in bpy.context.selected_objects:
             o.select_set(False)
         a.select_set(True)
-        self.assertEqual(bpy.ops.cs_sticker.remove_decal(), {"FINISHED"})
+        self.assertEqual(bpy.ops.cs_sticker.delete(), {"FINISHED"})
         self.assertEqual(surface_source(mat).node_tree, tree_b)
         self.assertEqual(surface_source(mat).inputs[0].links[0].from_node.bl_idname,
                          "ShaderNodeBsdfPrincipled")

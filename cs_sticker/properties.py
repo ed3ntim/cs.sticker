@@ -72,7 +72,6 @@ class CSSTICKER_PG_state(bpy.types.PropertyGroup):
         name="Finish", description="Filter by finish type",
         items=FINISH_FILTER_ITEMS, default="ALL", update=_on_filter_change,
     )
-    show_warnings: BoolProperty(name="Show Load Warnings", default=False)
 
 
 ATTACH_ITEMS = [

@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "cs_sticker"
-version = "2.1.3"
+version = "2.2.0"
 name = "cs.sticker"
 tagline = "Place CS2 stickers on meshes with finish-accurate materials"
 maintainer = "ed3n <contact@ed3n.gallery>"
@@ -15,4 +15,5 @@ copyright = ["2026 ed3n"]
 tags = ["Material", "Object", "3D View"]
 
 [permissions]
-files = "Read sticker textures and .vmat files from a user folder"
+files = "Read and export sticker textures"
+network = "Check GitHub for updates, download Source2Viewer"

@@ -86,4 +86,27 @@ class CSSTICKER_OT_add_folder(bpy.types.Operator):
         return {"FINISHED"}
 
 
-classes = (CSSTICKER_OT_refresh_library, CSSTICKER_OT_open_user_folder, CSSTICKER_OT_add_folder)
+class CSSTICKER_OT_select_in_library(bpy.types.Operator):
+    """Select the active sticker in the library list"""
+    bl_idname = "cs_sticker.select_in_library"
+    bl_label = "Show in Library"
+
+    @classmethod
+    def poll(cls, context):
+        return utils.is_sticker(context.active_object)
+
+    def execute(self, context):
+        state = context.window_manager.cs_sticker
+        sticker = registry.get_catalog().get(context.active_object[utils.PROP_STICKER_ID])
+        if sticker is not None:
+            state.filter_collection = state.filter_finish = "ALL"
+            state.search = sticker.name    # the list holds only the first matches
+            for i, item in enumerate(state.items):
+                if item.sticker_id == sticker.id:
+                    state.index = i
+                    return {"FINISHED"}
+        self.report({"WARNING"}, "Sticker not found in the library")
+        return {"CANCELLED"}
+
+
+classes = (CSSTICKER_OT_select_in_library, CSSTICKER_OT_refresh_library, CSSTICKER_OT_open_user_folder, CSSTICKER_OT_add_folder)
