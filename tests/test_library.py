@@ -157,6 +157,23 @@ class TestVmat(unittest.TestCase):
         info = V.parse_vmat_text(cs2_vmat('\t"g_bHolographicSticker0"\t"1"\n', flakes + color), "a_holo.vmat")
         self.assertNotIn("flakes", info.textures)
 
+    def test_export_finish_uses_active_effect_and_keeps_special_variants(self):
+        for flag, hint, expected in [
+            ("Holographic", "FOIL", "HOLO"),
+            ("Metallic", "FOIL", "FOIL"),
+            ("FoilUsingGlitterMask", "FOIL", "FOIL"),
+            ("Metallic", "GOLD", "GOLD"),
+            ("Holographic", "LENTICULAR", "LENTICULAR"),
+            ("Glitter", "EMBROIDERED", "EMBROIDERED"),
+            ("Glitter", "FOIL", "GLITTER"),
+        ]:
+            with self.subTest(flag=flag, hint=hint):
+                info = V.parse_vmat_text(cs2_vmat(f'"g_b{flag}Sticker0" "1"\n'), "example.vmat")
+                self.assertEqual(V.export_finish(info, hint), expected)
+        info = V.parse_vmat_text(cs2_vmat('"g_bHolographicSticker0" "0"\n'), "example.vmat")
+        self.assertEqual(V.export_finish(info, "FOIL"), "FOIL")
+        self.assertEqual(V.export_finish(info, None), "PAPER")
+
     def test_cs2_finishes(self):
         metal = '\t"g_bMetallicSticker0"\t"1"\n'
         holo = '\t"g_bHolographicSticker0"\t"1"\n'

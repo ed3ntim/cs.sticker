@@ -299,7 +299,7 @@ def build_library(out, raw, kits, tokens, collections, move):
             continue
         info = V.parse_vmat(vmat_path)
         name, collection, hint = describe(kit, tokens)
-        finish = hint or info.finish or F.DEFAULT_FINISH
+        finish = V.export_finish(info, hint)
         textures = {}
         for role, ref in info.textures.items():
             src = V.resolve_texture(vmat_path, ref, search_dirs=(default_dir,))

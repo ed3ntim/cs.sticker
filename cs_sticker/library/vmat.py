@@ -240,6 +240,20 @@ _CS2_FLAGS = (
 _NAME_ONLY = ("LENTICULAR", "EMBROIDERED", "GOLD")
 
 
+def _active_finish(info):
+    return next((finish for key, finish in _CS2_FLAGS if _flag(info, key)), None)
+
+
+def export_finish(info, hint):
+    """Use the active CS2 effect even when the market name says e.g. Foil."""
+    # Gold, embroidered and lenticular use another finish's shader switches.
+    # Keep explicit names for those variants, and the parser's result when
+    # no market finish is given (the material filename can identify them).
+    if not hint or hint in _NAME_ONLY:
+        return hint or info.finish or F.DEFAULT_FINISH
+    return _active_finish(info) or hint
+
+
 def _finish_from_params(info):
     tokens = tokenize(os.path.splitext(os.path.basename(info.path))[0])
     # 1) Name-only finishes win ("..._gold" is also g_bMetallic).
@@ -247,9 +261,9 @@ def _finish_from_params(info):
     if by_name in _NAME_ONLY:
         return by_name
     # 2) CS2 shader switches.
-    for key, finish in _CS2_FLAGS:
-        if _flag(info, key):
-            return finish
+    active = _active_finish(info)
+    if active:
+        return active
     # Paper backing without a finish switch is plain paper, even with a
     # normal map (Singapore 2026 paper stickers ship their roughness there).
     if _flag(info, "g_bPaperBackingSticker0"):

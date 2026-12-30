@@ -98,6 +98,11 @@ Downloading Source2Viewer needs *Preferences > System > Allow Online
 Access*. After a CS2 update click *Update Library*; the library only
 changes when the export succeeds. 
 
+After updating from 2.2.0 or earlier, run *Update Library* once to restore
+the holographic effect on DreamHack Winter 2013 stickers sold as Foil.
+Keep the same library selected in cs.weapon and reapply affected stickers
+in existing scenes.
+
 ### Command line
 
 The same export without Blender's window (it clears the subfolders of
