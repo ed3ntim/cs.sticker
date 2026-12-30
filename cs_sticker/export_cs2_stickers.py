@@ -37,7 +37,10 @@ import zipfile
 
 LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 
-S2V_RELEASES = "https://api.github.com/repos/ValveResourceFormat/ValveResourceFormat/releases/latest"
+# shortcut: pinned, 21.2 dropped the "Compiled Textures" block of decompiled materials
+# (libraries without textures); raise it once a newer version is tested with all exporters.
+S2V_VERSION = (21, 1)
+S2V_RELEASE = "https://api.github.com/repos/ValveResourceFormat/ValveResourceFormat/releases/tags/21.1"
 S2V_ASSET = "cli-windows-x64.zip"
 S2V_NAMES = ("Source2Viewer-CLI.exe", "Source2Viewer-CLI")
 
@@ -121,8 +124,8 @@ def find_cs2(explicit=""):
 
 
 def download_s2v(dest):
-    print("downloading Source2Viewer-CLI (latest release) ...")
-    req = urllib.request.Request(S2V_RELEASES, headers={"Accept": "application/vnd.github+json"})
+    print("downloading Source2Viewer-CLI ...")
+    req = urllib.request.Request(S2V_RELEASE, headers={"Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         release = json.load(resp)
     asset = next((a for a in release.get("assets", []) if a["name"] == S2V_ASSET), None)
@@ -136,17 +139,28 @@ def download_s2v(dest):
     print(f"Source2Viewer-CLI {release.get('tag_name')} -> {dest}")
 
 
+def s2v_too_new(exe):
+    """Newer than the version the export was tested with. Unknown counts as usable."""
+    try:
+        text = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.search(r"Version:\s*(\d+)\.(\d+)", text)
+    return bool(match) and (int(match[1]), int(match[2])) > S2V_VERSION
+
+
 def find_s2v(explicit, tools_dir, download):
     candidates = [explicit] if explicit else []
     candidates += [os.path.join(tools_dir, n) for n in S2V_NAMES]
     candidates += [shutil.which(n) or "" for n in S2V_NAMES]
     for c in candidates:
-        if c and os.path.isfile(c):
+        if c and os.path.isfile(c) and not s2v_too_new(c):
             return c
     if download:
         download_s2v(tools_dir)
         return find_s2v("", tools_dir, False)
-    raise SystemExit("Source2Viewer-CLI not found. Pass --s2v <path> or use --download-s2v")
+    raise SystemExit("Source2Viewer-CLI 21.1 not found. Pass --s2v <path> or use --download-s2v")
 
 
 def run_s2v(exe, vpk, out, filters, extensions=None, decompile=True, threads=8):

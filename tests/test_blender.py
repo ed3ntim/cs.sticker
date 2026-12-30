@@ -101,6 +101,15 @@ class TestNodeGroups(unittest.TestCase):
         self.assertEqual(inv.inputs[0].default_value, 1.0)
         self.assertEqual(material.FLAKE_TILING, 1.75)
 
+    def test_flake_normal_ignores_blue(self):
+        """Source2Viewer 21 leaves the blue channel of the flake map empty."""
+        tree = groups.ensure_group("GLITTER")
+        links = [l for n in tree.nodes if n.type == "GROUP_INPUT" for l in n.outputs["Flake Normal"].links]
+        self.assertTrue(links)
+        for link in links:
+            self.assertIn(link.to_node.type, {"SEPXYZ", "SEPARATE_COLOR"})
+            self.assertFalse(link.to_node.outputs[2].links)
+
     def test_holo_coords_like_the_shader(self):
         # csgo_weapon: spectrum at (G + N.V + V.L, B) in texture space
         # (v from the top), so Blender's v is 1 - B; no tangent term.

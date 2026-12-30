@@ -41,7 +41,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are replaced (old ones
 # are renamed, so existing materials keep working until re-spawned).
-GROUP_VERSION = 10
+GROUP_VERSION = 11
 VERSION_KEY = "cs_sticker_version"
 
 PREFIX = "CS2 "
@@ -410,6 +410,14 @@ def _build_glitter(tree):
     flake.node.inputs[2].default_value = (-1.0, -1.0, -1.0)
     flake = b.vmath("SCALE", flake, x=-300, y=-200, scale=gstr)
     # Texture flakes: tilt = flake normal minus the unperturbed normal.
+    # Blue is rebuilt from red and green: Source2Viewer 21 leaves it empty.
+    fx, fy, _fz = b.separate(flake_col, x=-1300, y=-800)
+    tilt = b.vmath("MULTIPLY_ADD", b.combine(fx, fy, 0.5, x=-1200, y=-800), (2.0, 2.0, 2.0), x=-1100, y=-800)
+    tilt.node.inputs[2].default_value = (-1.0, -1.0, -1.0)
+    fz = b.math("SQRT", b.math("SUBTRACT", 1.0, b.vmath("DOT_PRODUCT", tilt, tilt, x=-1000, y=-800),
+                               x=-900, y=-800, clamp=True), x=-800, y=-800)
+    fz = b.math("ADD", b.math("MULTIPLY", fz, 0.5, x=-700, y=-950), 0.5, x=-650, y=-800)
+    flake_col = b.combine(fx, fy, fz, x=-600, y=-800)
     geo = b.node("ShaderNodeNewGeometry", x=-500, y=-650)
     tex_flake = b.vmath("SUBTRACT", _normal_map(b, flake_col, gstr, x=-500, y=-800),
                         (geo, "Normal"), x=-300, y=-700)
