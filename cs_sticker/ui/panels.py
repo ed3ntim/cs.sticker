@@ -7,7 +7,7 @@ import math
 import bpy
 
 from .. import utils
-from ..kit import ui
+from ..kit import inspect_link, ui
 from ..library import finishes as F
 from ..library import registry
 from ..nodes import decal as D
@@ -27,6 +27,7 @@ class CSSTICKER_PT_library(_Base, bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         state = context.window_manager.cs_sticker
+        inspect_link.draw(layout, state, "cs_sticker.import_inspect")
         ui.search(layout, state, "cs_sticker.refresh_library")
         row = layout.row(align=True)
         row.prop(state, "filter_collection", text="")

@@ -195,7 +195,7 @@ def group_params(info):
         out["Wear Scratches"] = min(1.0, max(0.0, scratches[0]))
     # shortcut: metallic holos (198) use other albedo levels in the game and
     # stay unfitted, add those levels when one of them looks wrong.
-    if (_flag(info, "g_bHolographicSticker0") and _flag(info, "g_bAutomaticPBRColorFittingSticker0")
+    if ((_flag(info, "g_bHolographicSticker0") or _flag(info, "g_bGlitterSticker0")) and _flag(info, "g_bAutomaticPBRColorFittingSticker0")
             and not _flag(info, "g_bMetallicSticker0")):
         out["Color Fit"] = 1.0
     out.update(_legacy_tint(info))

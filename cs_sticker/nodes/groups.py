@@ -41,11 +41,13 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are replaced (old ones
 # are renamed, so existing materials keep working until re-spawned).
-GROUP_VERSION = 11
+GROUP_VERSION = 12
 VERSION_KEY = "cs_sticker_version"
 
 PREFIX = "CS2 "
 FLAT_NORMAL = (0.5, 0.5, 1.0, 1.0)
+LUMINANCE = (0.2125, 0.7154, 0.0721)
+FLAKE_TILING = 2.5
 
 
 def group_name(finish_id):
@@ -150,7 +152,9 @@ def _build_holo_coords(tree):
     lamps, so L is an input. In the game's inspect view only the item turns
     and V.L stays constant: light from above plus the offset 0.3 (measured
     on inspect screenshots) matches it from every side. Texture space has v from the top, so Blender's
-    v is 1 - B."""
+    v is 1 - B. The game clamps v (g_bClampSpectrumV) and repeats u: v stays
+    half a texel inside, or a repeating image blends the opposite edge in.
+    shortcut: the few stickers without that flag wrap v in the game."""
     b = GroupBuilder(tree)
     mask = b.input("Holo Mask", "COLOR", default=(1.0, 0.0, 0.0, 1.0))
     tilt_strength = b.input("Tilt Strength", default=1.0, lo=-10.0, hi=10.0,
@@ -159,6 +163,7 @@ def _build_holo_coords(tree):
     offset = b.input("Spectrum Offset", default=0.3)
     light = b.input("Light Direction", "VECTOR", default=(0.0, 0.0, 1.0),
                     description="World direction to the main light, shifts the spectrum like the sun in CS2")
+    height = b.input("Spectrum Height", default=32.0, lo=1.0, hi=16384.0, description="Pixel rows of the spectrum")
     out = b.output("Vector", "VECTOR")
 
     b.column(-900)
@@ -168,6 +173,9 @@ def _build_holo_coords(tree):
     b.column(-650)
     facing = b.vmath("DOT_PRODUCT", (geo, "Normal"), (geo, "Incoming"), y=250)
     v = b.math("SUBTRACT", 1.0, bl, y=-300)
+    edge = b.math("DIVIDE", 0.5, height, x=-650, y=-450)
+    v = b.math("MAXIMUM", b.math("MINIMUM", v, b.math("SUBTRACT", 1.0, edge, x=-450, y=-450), x=-300, y=-300),
+               edge, x=-150, y=-300)
     to_light = b.vmath("DOT_PRODUCT", b.vmath("NORMALIZE", light, x=-650, y=0), (geo, "Incoming"), x=-450, y=0)
     b.column(-250)
     tilt = b.math("MULTIPLY", b.math("ADD", facing, to_light, x=-100), tilt_strength, x=50)
@@ -227,9 +235,9 @@ def _build_albedo_fit(tree):
     b.links.new(b.mix("VECTOR", fade, b.combine(low, low, low, x=0, y=-100), fitted, x=200), out)
 
 
-def _fitted(b, color, low, exponent, x, y):
-    return b.subgroup(ensure_group("ALBEDO_FIT"), {"Color": color, "Black Level": low, "Exponent": exponent},
-                      x=x, y=y).outputs["Color"]
+def _fitted(b, color, low, exponent, x, y, high=0.85):
+    return b.subgroup(ensure_group("ALBEDO_FIT"), {"Color": color, "Black Level": low, "Exponent": exponent,
+                                                 "White Level": high}, x=x, y=y).outputs["Color"]
 
 
 def _holo_color(b, base, spectrum, strength, fit):
@@ -383,55 +391,111 @@ def _build_paper(tree):
     _finish(b, bsdf)
 
 
+def _sparkle(b, flake_col, y):
+    """csgo_weapon's glitter: sin() of the view vector mirrored on a flake
+    gives white shimmer, and red, green and blue peaks at their own angles."""
+    # Blue is rebuilt from red and green: Source2Viewer 21 leaves it empty.
+    fx, fy, _fz = b.separate(flake_col, x=-1700, y=y)
+    tilt = b.vmath("MULTIPLY_ADD", b.combine(fx, fy, 0.5, x=-1600, y=y), (2.0, 2.0, 2.0), x=-1500, y=y)
+    tilt.node.inputs[2].default_value = (-1.0, -1.0, -1.0)
+    fz = b.math("SQRT", b.math("SUBTRACT", 1.0, b.vmath("DOT_PRODUCT", tilt, tilt, x=-1400, y=y),
+                               x=-1300, y=y, clamp=True), x=-1200, y=y)
+    fz = b.math("ADD", b.math("MULTIPLY", fz, 0.5, x=-1100, y=y - 100), 0.5, x=-1000, y=y)
+    flake = _normal_map(b, b.combine(fx, fy, fz, x=-900, y=y), 1.0, x=-800, y=y)
+
+    view = b.node("ShaderNodeNewGeometry", x=-700, y=y - 150)
+    mirrored = b.vmath("REFLECT", (view, "Incoming"), flake, x=-600, y=y)
+    s = b.vmath("SINE", b.vmath("SCALE", mirrored, x=-500, y=y, scale=12.0), x=-400, y=y)
+
+    def luminance_below(limit, y):
+        """Luminance of clamp(limit - s)."""
+        dark = b.vmath("MAXIMUM", b.vmath("SUBTRACT", (limit,) * 3, s, x=-300, y=y), (0.0, 0.0, 0.0), x=-200, y=y)
+        return b.vmath("DOT_PRODUCT", b.vmath("MINIMUM", dark, (1.0, 1.0, 1.0), x=-100, y=y), LUMINANCE, x=0, y=y)
+
+    white = b.math("ADD", b.math("POWER", luminance_below(0.0, y - 200), 4.0, x=100, y=y - 200),
+                   b.math("MULTIPLY", luminance_below(0.15, y - 300), 0.25, x=100, y=y - 300), x=200, y=y - 200)
+    peaks = b.vmath("MAXIMUM", b.vmath("SUBTRACT", s, (0.99, 0.99, 0.99), x=-300, y=y), (0.0, 0.0, 0.0), x=-200, y=y)
+    peaks = b.vmath("SCALE", peaks, x=-100, y=y, scale=100.0)
+    px, py, pz = b.separate(peaks, x=0, y=y)
+    second = b.vmath("POWER", b.combine(py, pz, px, x=100, y=y), (4.0, 4.0, 4.0), x=200, y=y)
+    colors = b.vmath("SCALE", b.vmath("ADD", peaks, second, x=300, y=y), x=400, y=y, scale=3.0)
+    return b.vmath("ADD", colors, b.combine(white, white, white, x=400, y=y - 200), x=500, y=y), flake
+
+
+def _build_flake_coords(tree):
+    """The two layers of flakes: csgo_weapon samples the flake normal at
+    sticker UV x g_flGlitterScaleSticker0 (1 for all stickers) x 2.5 (or
+    1.75, depending on a view flag; 2.5 matches the inspect view) and again
+    half a sticker further."""
+    b = GroupBuilder(tree)
+    uv = b.input("UV", "VECTOR", hide_value=True)
+    first, second = b.output("Vector", "VECTOR"), b.output("Vector 2", "VECTOR")
+    b.links.new(b.vmath("SCALE", uv, x=-200, y=100, scale=FLAKE_TILING), first)
+    moved = b.vmath("ADD", uv, (0.5, 0.5, 0.0), x=-400, y=-100)
+    b.links.new(b.vmath("SCALE", moved, x=-200, y=-100, scale=FLAKE_TILING), second)
+
+
 def _build_glitter(tree):
     b = GroupBuilder(tree)
     base, alpha, ncol, nstr = _common_inputs(b, 0.5)
     mask_in = b.input("Glitter Mask", default=0.0, lo=0.0, hi=1.0, factor=True,
                       description="CS2 glitter mask: flakes where dark (0), none where white (1)")
-    gscale = b.input("Glitter Scale", default=450.0, lo=1.0, hi=10000.0)
-    gstr = b.input("Glitter Strength", default=0.6, lo=0.0, hi=2.0)
-    gmetal = b.input("Glitter Metallic", default=0.9, lo=0.0, hi=1.0, factor=True)
-    grough = b.input("Glitter Roughness", default=0.2, lo=0.0, hi=1.0, factor=True)
+    gscale = b.input("Glitter Scale", default=450.0, lo=1.0, hi=10000.0,
+                     description="Size of the procedural flakes (without flake texture)")
+    gstr = b.input("Glitter Strength", default=1.0, lo=0.0, hi=10.0, description="Brightness of the flakes (CS2: 1)")
+    gmetal = b.input("Glitter Metallic", default=0.5, lo=0.0, hi=1.0, factor=True, description="CS2: 0.5")
     rough = b.input("Roughness", default=0.5, lo=0.0, hi=1.0, factor=True)
     flake_col = b.input("Flake Normal", "COLOR", default=FLAT_NORMAL,
                         description="Tiled CS2 flake normal (squares_glitter_normal)")
+    flake_mask = b.input("Flake Mask", default=1.0, lo=0.0, hi=1.0, factor=True,
+                         description="Alpha of the flake normal: 0 between the flakes")
+    flake_col2 = b.input("Flake Normal 2", "COLOR", default=FLAT_NORMAL, description="Second layer of flakes")
+    flake_mask2 = b.input("Flake Mask 2", default=0.0, lo=0.0, hi=1.0, factor=True)
     use_tex = b.input("Use Flake Texture", default=0.0, lo=0.0, hi=1.0, factor=True,
                       description="1 = flakes from Flake Normal, 0 = procedural voronoi flakes")
+    fit = _fit_input(b)
     wear = _wear_inputs(b)
     # csgo_weapon: glitter = 1 - TextureGlitterMaskSticker0 (alpha of g_tSfxMask).
     mask = b.math("SUBTRACT", 1.0, mask_in, x=50, y=-500, clamp=True)
 
-    coord = b.node("ShaderNodeTexCoord", x=-900, y=-200)
-    vor = b.node("ShaderNodeTexVoronoi", x=-700, y=-200, feature="F1")
-    b.links.new(_pattern_uv(b, coord, x=-800, y=-100), vor.inputs["Vector"])
+    coord = b.node("ShaderNodeTexCoord", x=-2300, y=-200)
+    vor = b.node("ShaderNodeTexVoronoi", x=-2100, y=-200, feature="F1")
+    b.links.new(_pattern_uv(b, coord, x=-2200, y=-100), vor.inputs["Vector"])
     b.set_or_link(vor, "Scale", gscale)
-    # Random per-flake color -> random tilt in [-1, 1] * strength.
-    flake = b.vmath("MULTIPLY_ADD", (vor, "Color"), (2.0, 2.0, 2.0), x=-500, y=-200)
-    flake.node.inputs[2].default_value = (-1.0, -1.0, -1.0)
-    flake = b.vmath("SCALE", flake, x=-300, y=-200, scale=gstr)
-    # Texture flakes: tilt = flake normal minus the unperturbed normal.
-    # Blue is rebuilt from red and green: Source2Viewer 21 leaves it empty.
-    fx, fy, _fz = b.separate(flake_col, x=-1300, y=-800)
-    tilt = b.vmath("MULTIPLY_ADD", b.combine(fx, fy, 0.5, x=-1200, y=-800), (2.0, 2.0, 2.0), x=-1100, y=-800)
-    tilt.node.inputs[2].default_value = (-1.0, -1.0, -1.0)
-    fz = b.math("SQRT", b.math("SUBTRACT", 1.0, b.vmath("DOT_PRODUCT", tilt, tilt, x=-1000, y=-800),
-                               x=-900, y=-800, clamp=True), x=-800, y=-800)
-    fz = b.math("ADD", b.math("MULTIPLY", fz, 0.5, x=-700, y=-950), 0.5, x=-650, y=-800)
-    flake_col = b.combine(fx, fy, fz, x=-600, y=-800)
-    geo = b.node("ShaderNodeNewGeometry", x=-500, y=-650)
-    tex_flake = b.vmath("SUBTRACT", _normal_map(b, flake_col, gstr, x=-500, y=-800),
-                        (geo, "Normal"), x=-300, y=-700)
-    flake = b.mix("VECTOR", use_tex, flake, tex_flake, x=-100, y=-150)
-    nrm = _normal_map(b, ncol, nstr, x=-300, y=-450)
-    tilted = b.vmath("NORMALIZE", b.vmath("ADD", nrm, flake, x=-100, y=-300), x=50, y=-300)
-    normal = b.mix("VECTOR", mask, nrm, tilted, x=250, y=-300)
+    # Random tilt per cell in the range of the flake texture.
+    cell = b.vmath("MULTIPLY_ADD", (vor, "Color"), (0.7, 0.7, 0.7), x=-1950, y=-200)
+    cell.node.inputs[2].default_value = (0.15, 0.15, 0.15)
+    sparkle, flake = _sparkle(b, b.mix("RGBA", use_tex, cell, flake_col, x=-1800, y=-200), y=-900)
+    sparkle2, flake2 = _sparkle(b, flake_col2, y=-1500)
+    sparkle = b.vmath("MAXIMUM", b.vmath("SCALE", sparkle, x=600, y=-900, scale=flake_mask),
+                      b.vmath("SCALE", sparkle2, x=600, y=-1500, scale=flake_mask2), x=700, y=-900)
+    sparkle = b.vmath("SCALE", sparkle, x=800, y=-900, scale=b.math("MULTIPLY", mask, gstr, x=700, y=-1000))
+    # The sparkles take the print's color.
+    print_color = b.mix("RGBA", fit, base, _fitted(b, base, 0.045, 0.737, x=600, y=500), x=750, y=500)
+    sparkle = b.vmath("MULTIPLY", sparkle, print_color, x=900, y=-900)
+    # The flakes count as half metal, the game fits those to brighter levels.
+    # shortcut: its brighter black level for light prints is left out.
+    fitted = _fitted(b, base, b.mix("FLOAT", mask, 0.045, 0.0725, x=450, y=300), 0.737, x=600, y=300,
+                     high=b.mix("FLOAT", mask, 0.85, 0.885, x=450, y=200))
+    color = b.mix("RGBA", fit, base, fitted, x=750, y=300)
 
-    bsdf = principled(b)
+    nrm = _normal_map(b, ncol, nstr, x=-300, y=-450)
+    bump = b.vmath("ADD", flake, b.vmath("SCALE", flake2, x=0, y=-350, scale=flake_mask2), x=100, y=-300)
+    bump = b.vmath("SCALE", bump, x=200, y=-300, scale=b.math("MULTIPLY", mask, 0.04, x=100, y=-400))
+    normal = b.vmath("NORMALIZE", b.vmath("ADD", nrm, bump, x=300, y=-300), x=400, y=-300)
+
+    bsdf = principled(b, x=1100)
     a, _ = _wear_alpha(b, alpha, wear)
-    set_bsdf(b, bsdf, Base_Color=base, Alpha=a, Normal=normal,
-             Metallic=b.math("MULTIPLY", mask, gmetal, x=250, y=100),
-             Roughness=b.mix("FLOAT", mask, rough, grough, x=250, y=-50))
-    _finish(b, bsdf)
+    set_bsdf(b, bsdf, Base_Color=color, Alpha=a, Normal=normal, Roughness=rough,
+             Metallic=b.math("MULTIPLY", mask, gmetal, x=250, y=100))
+    # The sparkles light like extra diffuse albedo.
+    diffuse = b.node("ShaderNodeBsdfDiffuse", x=1100, y=-700)
+    b.set_or_link(diffuse, "Color", b.vmath("SCALE", sparkle, x=1000, y=-900, scale=a))
+    b.link(nrm, diffuse.inputs["Normal"])
+    add = b.node("ShaderNodeAddShader", x=1400)
+    b.link(bsdf.outputs[0], add.inputs[0])
+    b.link(diffuse.outputs[0], add.inputs[1])
+    _finish(b, add)
 
 
 def _build_holo(tree):
@@ -590,6 +654,7 @@ _BUILDERS = {
     "HOLO_SPECTRUM": (f"{PREFIX}Holo Spectrum", _build_holo_spectrum),
     "ALBEDO_FIT": (f"{PREFIX}Albedo Fit", _build_albedo_fit),
     "LENTICULAR_COORDS": (f"{PREFIX}Lenticular Coords", _build_lenticular_coords),
+    "FLAKE_COORDS": (f"{PREFIX}Flake Coords", _build_flake_coords),
     # finish groups
     "PAPER": (group_name("PAPER"), _build_paper),
     "GLITTER": (group_name("GLITTER"), _build_glitter),

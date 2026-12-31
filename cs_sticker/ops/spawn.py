@@ -8,6 +8,7 @@ from bpy.props import EnumProperty, StringProperty
 from mathutils import Vector
 
 from .. import utils
+from ..kit import inspect_link
 from ..library import registry
 from . import placement as P
 
@@ -34,6 +35,38 @@ def select_only(context, obj):
         o.select_set(False)
     obj.select_set(True)
     context.view_layer.objects.active = obj
+
+
+def _spawn(op, context, sticker, mode):
+    settings = context.scene.cs_sticker_place
+    target = P.pick_target(context)
+    in_material = settings.method == "MATERIAL"
+
+    if target is None and (mode == "SURFACE" or in_material):
+        op.report({"ERROR"}, "Select the mesh the sticker should go on")
+        return {"CANCELLED"}
+    if mode == "SURFACE":
+        hit = P.surface_hit_from_point(context, target, context.scene.cursor.location)
+        if hit is None:
+            op.report({"ERROR"}, f"'{target.name}' has no surface to place on")
+            return {"CANCELLED"}
+        location, normal = hit
+    else:
+        location = context.scene.cursor.location.copy()
+        normal = context.scene.cursor.matrix.to_3x3() @ Vector((0, 0, 1))
+    matrix = P.orientation_matrix(location, normal, settings.rotation, settings.align_up)
+    if in_material:
+        obj, warnings = P.create_decal_object(context, sticker, settings, target, matrix)
+    else:
+        obj, warnings = P.create_sticker_object(context, sticker, settings, target, matrix)
+    if target is not None and (mode == "SURFACE" or in_material):
+        P.attach(obj, target, settings.attach)
+
+    select_only(context, obj)
+    report_warnings(op, warnings)
+    if not warnings:
+        op.report({"INFO"}, f"Spawned '{sticker.name}' ({P.finish_label(sticker.finish)})")
+    return {"FINISHED"}
 
 
 class CSSTICKER_OT_spawn(bpy.types.Operator):
@@ -72,35 +105,36 @@ class CSSTICKER_OT_spawn(bpy.types.Operator):
         if sticker is None:
             self.report({"ERROR"}, "No sticker selected in the library")
             return {"CANCELLED"}
-        settings = context.scene.cs_sticker_place
-        target = P.pick_target(context)
-        in_material = settings.method == "MATERIAL"
+        return _spawn(self, context, sticker, self.mode)
 
-        if target is None and (self.mode == "SURFACE" or in_material):
-            self.report({"ERROR"}, "Select the mesh the sticker should go on")
+
+class CSSTICKER_OT_import_inspect(bpy.types.Operator):
+    """Spawn the sticker of a CS2 inspect link with the placement settings: on the selected mesh, else at the 3D cursor"""
+    bl_idname = "cs_sticker.import_inspect"
+    bl_label = "Import Inspect Link"
+    bl_options = {"REGISTER", "UNDO"}
+
+    link: StringProperty(name="Link", description="Inspect link, console command or hex data")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+    def execute(self, context):
+        try:
+            item = inspect_link.parse_item(self.link)
+        except inspect_link.LinkError as exc:
+            self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        if self.mode == "SURFACE":
-            hit = P.surface_hit_from_point(context, target, context.scene.cursor.location)
-            if hit is None:
-                self.report({"ERROR"}, f"'{target.name}' has no surface to place on")
-                return {"CANCELLED"}
-            location, normal = hit
-        else:
-            location = context.scene.cursor.location.copy()
-            normal = context.scene.cursor.matrix.to_3x3() @ Vector((0, 0, 1))
-        matrix = P.orientation_matrix(location, normal, settings.rotation, settings.align_up)
-        if in_material:
-            obj, warnings = P.create_decal_object(context, sticker, settings, target, matrix)
-        else:
-            obj, warnings = P.create_sticker_object(context, sticker, settings, target, matrix)
-        if target is not None and (self.mode == "SURFACE" or in_material):
-            P.attach(obj, target, settings.attach)
-
-        select_only(context, obj)
-        report_warnings(self, warnings)
-        if not warnings:
-            self.report({"INFO"}, f"Spawned '{sticker.name}' ({P.finish_label(sticker.finish)})")
-        return {"FINISHED"}
+        if item["defindex"] != inspect_link.DEF_STICKER:
+            self.report({"ERROR"}, inspect_link.other_addon(item, "cs.sticker"))
+            return {"CANCELLED"}
+        kit = item["stickers"][0].get("id", 0) if item["stickers"] else 0
+        sticker = registry.get_catalog().by_kit(kit)
+        if sticker is None:
+            self.report({"ERROR"}, f"Sticker {kit} is not in the library")
+            return {"CANCELLED"}
+        return _spawn(self, context, sticker, "SURFACE" if P.pick_target(context) else "MANUAL")
 
 
 class CSSTICKER_OT_reset_placement(bpy.types.Operator):
@@ -117,4 +151,4 @@ class CSSTICKER_OT_reset_placement(bpy.types.Operator):
         return {"FINISHED"}
 
 
-classes = (CSSTICKER_OT_spawn, CSSTICKER_OT_reset_placement)
+classes = (CSSTICKER_OT_spawn, CSSTICKER_OT_import_inspect, CSSTICKER_OT_reset_placement)

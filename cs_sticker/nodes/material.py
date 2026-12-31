@@ -22,11 +22,6 @@ STEEP_FROM, STEEP_TO = 0.08, 0.2
 # missed the target (the sticker would float), 0 on the surface.
 UNPROJECTED_ATTRIBUTE = "cs_unprojected"
 
-# UV repeats of the CS2 flake normal across a sticker. csgo_weapon samples it
-# at sticker UV x g_flGlitterScaleSticker0 (1 for all stickers) x 1.75
-# (2.5 in a view mode not identified).
-FLAKE_TILING = 1.75
-
 MISSING_IMAGE_NAME = "CS2 Missing Texture"
 MAT_PREFIX = "CS2 "
 
@@ -267,26 +262,28 @@ def add_sticker_nodes(tree, sticker, warnings, mask=None, vector=None, tangent=N
 
 
 def _wire_flakes(nodes, links, tex_node, wire, grp, vector=None, origin=(0, 0)):
-    """Tiled CS2 flake normal -> Flake Normal (procedural flakes otherwise)."""
+    """Two layers of the tiled CS2 flake normal (procedural flakes otherwise)."""
     ox, oy = origin
     coord = None
     if vector is None:
         coord = nodes.new("ShaderNodeTexCoord")
         coord.location = (ox - 950, oy - 900)
         vector = coord.outputs["UV"]
-    tiling = nodes.new("ShaderNodeMapping")
-    tiling.label = "Flake Tiling"
+    tiling = nodes.new("ShaderNodeGroup")
+    tiling.node_tree = groups.ensure_group("FLAKE_COORDS")
     tiling.location = (ox - 750, oy - 900)
-    tiling.inputs["Scale"].default_value = (FLAKE_TILING,) * 3
-    links.new(vector, tiling.inputs["Vector"])
+    links.new(vector, tiling.inputs["UV"])
     flakes = tex_node(F.ROLE_FLAKES, -900, tiling.outputs["Vector"])
     if flakes is None:
         nodes.remove(tiling)
         if coord is not None:
             nodes.remove(coord)
         return
-    flakes.extension = "REPEAT"
-    wire(flakes.outputs["Color"], "Flake Normal")
+    second = tex_node(F.ROLE_FLAKES, -1200, tiling.outputs["Vector 2"])
+    for node, suffix in ((flakes, ""), (second, " 2")):
+        node.extension = "REPEAT"
+        wire(node.outputs["Color"], "Flake Normal" + suffix)
+        wire(node.outputs["Alpha"], "Flake Mask" + suffix)
     _set_input(grp, "Use Flake Texture", 1.0)
 
 
@@ -305,6 +302,7 @@ def _wire_holo(nodes, links, tex_node, wire, origin=(0, 0)):
     spec = tex_node(F.ROLE_HOLOSPECTRUM, -650, coords.outputs["Vector"])
     if spec:
         spec.extension = "REPEAT"
+        coords.inputs["Spectrum Height"].default_value = max(1, spec.image.size[1])
         wire(spec.outputs["Color"], "Spectrum Color")
     else:
         proc = nodes.new("ShaderNodeGroup")

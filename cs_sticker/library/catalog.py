@@ -328,6 +328,10 @@ class Catalog:
     def get(self, sticker_id):
         return self.by_id.get(sticker_id)
 
+    def by_kit(self, kit):
+        """Sticker of the game's sticker kit id (CS2 exports: cs2_<kit>_...)."""
+        return next((s for s in self.stickers if s.id.startswith(f"cs2_{kit}_")), None)
+
     def collections(self):
         return sorted({s.collection for s in self.stickers}, key=str.lower)
 

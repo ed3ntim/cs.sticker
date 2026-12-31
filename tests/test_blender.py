@@ -76,7 +76,7 @@ class TestNodeGroups(unittest.TestCase):
 
     def test_all_groups_build(self):
         trees = groups.ensure_all()
-        self.assertEqual(len(trees), 12)
+        self.assertEqual(len(trees), 13)
         for key in groups.FINISH_GROUP_KEYS:
             tree = groups.ensure_group(key)
             names = [s.name for s in tree.interface.items_tree if s.item_type == "SOCKET"]
@@ -99,16 +99,39 @@ class TestNodeGroups(unittest.TestCase):
         inv = users[0]
         self.assertEqual((inv.bl_idname, inv.operation), ("ShaderNodeMath", "SUBTRACT"))
         self.assertEqual(inv.inputs[0].default_value, 1.0)
-        self.assertEqual(material.FLAKE_TILING, 1.75)
 
     def test_flake_normal_ignores_blue(self):
         """Source2Viewer 21 leaves the blue channel of the flake map empty."""
         tree = groups.ensure_group("GLITTER")
-        links = [l for n in tree.nodes if n.type == "GROUP_INPUT" for l in n.outputs["Flake Normal"].links]
-        self.assertTrue(links)
+        inputs = [n for n in tree.nodes if n.type == "GROUP_INPUT"]
+        links = [l for n in inputs for l in n.outputs["Flake Normal 2"].links]
+        # The first layer runs through the switch to the procedural flakes.
+        links += [l for n in inputs for m in n.outputs["Flake Normal"].links
+                  for out in m.to_node.outputs for l in out.links]
+        self.assertGreaterEqual(len(links), 2)
         for link in links:
             self.assertIn(link.to_node.type, {"SEPXYZ", "SEPARATE_COLOR"})
             self.assertFalse(link.to_node.outputs[2].links)
+
+    def test_glitter_like_the_shader(self):
+        # csgo_weapon: colored sparkles (sin of the mirrored view vector) as
+        # extra diffuse light, two flake layers, half metallic.
+        tree = groups.ensure_group("GLITTER")
+        sines = [n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "SINE"]
+        self.assertEqual(len(sines), 2)
+        out = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        shader = out.inputs["Shader"].links[0].from_node
+        self.assertEqual(shader.bl_idname, "ShaderNodeAddShader")
+        self.assertEqual({l.from_node.bl_idname for s in shader.inputs for l in s.links},
+                         {"ShaderNodeBsdfPrincipled", "ShaderNodeBsdfDiffuse"})
+        defaults = {s.name: s.default_value for s in tree.interface.items_tree
+                    if s.item_type == "SOCKET" and hasattr(s, "default_value")}
+        self.assertEqual(defaults["Glitter Metallic"], 0.5)
+        self.assertEqual(defaults["Flake Mask 2"], 0.0)
+        coords = groups.ensure_group("FLAKE_COORDS")
+        scales = [n.inputs["Scale"].default_value for n in coords.nodes
+                  if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "SCALE"]
+        self.assertEqual(scales, [2.5, 2.5])
 
     def test_holo_coords_like_the_shader(self):
         # csgo_weapon: spectrum at (G + N.V + V.L, B) in texture space
@@ -122,6 +145,10 @@ class TestNodeGroups(unittest.TestCase):
         self.assertEqual(len(blue), 1)
         self.assertEqual((blue[0].bl_idname, blue[0].operation), ("ShaderNodeMath", "SUBTRACT"))
         self.assertEqual(blue[0].inputs[0].default_value, 1.0)
+        # v is clamped half a texel inside, the repeating image must not wrap.
+        out = next(n for n in tree.nodes if n.bl_idname == "NodeGroupOutput")
+        v = out.inputs["Vector"].links[0].from_node.inputs["Y"].links[0].from_node
+        self.assertEqual((v.operation, v.inputs[0].links[0].from_node.operation), ("MAXIMUM", "MINIMUM"))
         dots = [n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorMath" and n.operation == "DOT_PRODUCT"]
         inputs = [{l.from_socket.name for l in tree.links if l.to_node == d} for d in dots]
         self.assertEqual(len(dots), 2)
@@ -309,6 +336,11 @@ class TestMaterials(unittest.TestCase):
         self.assertEqual(node.extension, "REPEAT")
         self.assertEqual(node.image.colorspace_settings.name, "Non-Color")
         self.assertTrue(node.inputs["Vector"].is_linked)
+        for name in ("Flake Mask", "Flake Normal 2", "Flake Mask 2"):
+            self.assertTrue(grp.inputs[name].is_linked, name)
+        second = grp.inputs["Flake Normal 2"].links[0].from_node
+        self.assertNotEqual(second.inputs["Vector"].links[0].from_socket.name,
+                            node.inputs["Vector"].links[0].from_socket.name)
 
     def test_wear_mask_wiring(self):
         from cs_sticker.library.catalog import Sticker

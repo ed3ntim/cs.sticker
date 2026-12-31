@@ -60,6 +60,10 @@ class CSSTICKER_PG_state(bpy.types.PropertyGroup):
     items: CollectionProperty(type=CSSTICKER_PG_item)
     index: IntProperty(name="Sticker", default=0, update=_on_select)
 
+    inspect_link: StringProperty(
+        name="Inspect Link",
+        description="Paste an inspect link, console command or hex data of a sticker, then spawn it")
+
     search: StringProperty(
         name="Search", description="Filter by name, collection, finish or tag (all words must match)",
         options={"TEXTEDIT_UPDATE"}, update=_on_filter_change,

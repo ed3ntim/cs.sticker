@@ -33,6 +33,10 @@ stickers, create the library from your own game installation (see
 
 1. **Library**: search by name, collection, finish or tag; filter by
    collection and finish. **Preview** shows the texture and its maps.
+   **Inspect link** (top row): paste the CS2 inspect link of a sticker and
+   press **Spawn**. It goes on the selected mesh, without a selection to the
+   3D cursor, with the placement settings below. Old links of the form `S...A...D...`
+   hold no item data and cannot be read.
 2. **Placement** (method, size, rotation, subdivisions, offset, attach mode).
    *Method*: **Mesh** (own sticker mesh, default) or **In Material** (see
    [In Material](#in-material-20)).
@@ -177,7 +181,7 @@ Wear Seed derived from its id; you can change it in *Active Sticker*.
 | Finish | Maps | Implementation |
 |---|---|---|
 | Paper | base, (normal, roughness, emission) | matte print, clear coat option, self-illumination mask |
-| Glitter | base, glitter mask | Voronoi flakes tilt the normal, metallic in the mask |
+| Glitter | base, glitter mask | two layers of colorful flakes that light up with the viewing angle, half metallic in the mask |
 | Holo | base, holomask, holospectrum | mask R = strength, G/B = spectrum lookup, shifted by viewing angle |
 | Foil | base, normal, (roughness) | metallic, embossed via normal map |
 | Gold | base, normal, (roughness) | like Foil, optional gold tint |
